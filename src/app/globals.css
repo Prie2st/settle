@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-cream: #f7f4ec;
+  --color-card: #ffffff;
+  --color-ink: #17201b;
+  --color-soft: #5d6b63;
+  --color-line: #e3ddcf;
+  --color-brand: #0f7a4f;
+  --color-brand-dark: #0a5c3b;
+  --color-brand-soft: #e3f3ea;
+  --color-warn: #a15c00;
+  --color-warn-soft: #fff3dc;
+  --color-bad: #b42318;
+  --color-bad-soft: #fde8e6;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html {
+  color-scheme: light;
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 9999px;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+}
+
+@keyframes pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.pop {
+  animation: pop 0.45s ease-out both;
+}
