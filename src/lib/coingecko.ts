@@ -1,7 +1,7 @@
 // CoinGecko API client (server only: the key never reaches the browser).
 
 import "server-only";
-import { NATIVE_SOL, USDC_MINT, WSOL_MINT, type Holding } from "./payment";
+import { NATIVE_SOL, WSOL_MINT, type Holding } from "./payment";
 
 const BASE = "https://pro-api.coingecko.com/api/v3";
 
@@ -139,16 +139,16 @@ export function tokenSafety(mint: string): Promise<TokenSafety> {
 
 type TransferRow = { tx_hash: string; direction: string; token_address: string; amount_raw: string; block_timestamp: string; from_address: string; to_address: string };
 
-/** USDC that arrived in `wallet` since `sinceSec`, newest first. */
-export async function incomingUsdc(wallet: string, sinceSec: number): Promise<TransferRow[]> {
+/** Transfers of `mint` that arrived in `wallet` since `sinceSec`, newest first. */
+export async function incomingTransfers(wallet: string, mint: string, sinceSec: number): Promise<TransferRow[]> {
   const to = Math.floor(Date.now() / 1000) - 5;
   const from = Math.max(sinceSec - 120, to - 30 * 86400 + 60); // API window is at most 30 days
   const r = await cg<{ data: { attributes: TransferRow }[] }>(`/onchain/networks/solana/wallets/${wallet}/transfers`, {
-    token: USDC_MINT,
+    token: mint,
     direction: "in",
     from,
     to,
     per_page: 100,
   });
-  return (r.data ?? []).map((d) => d.attributes).filter((t) => t.token_address === USDC_MINT && t.to_address === wallet);
+  return (r.data ?? []).map((d) => d.attributes).filter((t) => t.token_address === mint && t.to_address === wallet);
 }

@@ -1,24 +1,23 @@
-// Direct USDC payments (no swap needed) and sending signed transactions.
+// Direct payments when the customer already holds the token the merchant wants
+// (USDC or cNGN, no swap needed), and sending signed transactions.
 // Uses a Solana RPC node: the public one by default, or SOLANA_RPC_URL if set.
 
 import "server-only";
 import { ComputeBudgetProgram, Connection, PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { USDC_MINT } from "./payment";
-
 const RPC = process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
 const conn = () => new Connection(RPC, "confirmed");
-const USDC = new PublicKey(USDC_MINT);
 export const ATA_RENT_LAMPORTS = 2_039_280;
 const PRIORITY_MICROLAMPORTS = 50_000;
 const CU_LIMIT = 60_000;
 
-export async function buildUsdcTransfer(payer: string, merchant: string, amountRaw: bigint) {
+export async function buildTokenTransfer(mintAddress: string, decimals: number, payer: string, merchant: string, amountRaw: bigint) {
   const c = conn();
+  const mint = new PublicKey(mintAddress);
   const from = new PublicKey(payer);
   const to = new PublicKey(merchant);
-  const fromAta = getAssociatedTokenAddressSync(USDC, from);
-  const toAta = getAssociatedTokenAddressSync(USDC, to, true);
+  const fromAta = getAssociatedTokenAddressSync(mint, from);
+  const toAta = getAssociatedTokenAddressSync(mint, to, true);
 
   const [fromInfo, toInfo, { blockhash, lastValidBlockHeight }] = await Promise.all([
     c.getTokenAccountBalance(fromAta).catch(() => null),
@@ -30,9 +29,9 @@ export async function buildUsdcTransfer(payer: string, merchant: string, amountR
   const ixs = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: CU_LIMIT }),
     ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }),
-    // Creates the merchant's USDC account if they don't have one yet (no-op otherwise).
-    createAssociatedTokenAccountIdempotentInstruction(from, toAta, to, USDC),
-    createTransferCheckedInstruction(fromAta, USDC, toAta, from, amountRaw, 6),
+    // Creates the merchant's token account if they don't have one yet (no-op otherwise).
+    createAssociatedTokenAccountIdempotentInstruction(from, toAta, to, mint),
+    createTransferCheckedInstruction(fromAta, mint, toAta, from, amountRaw, decimals),
   ];
   const msg = new TransactionMessage({ payerKey: from, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message();
   const tx = new VersionedTransaction(msg);

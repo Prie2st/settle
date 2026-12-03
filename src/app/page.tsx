@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ConnectButton, Card, Shell } from "@/components/ui";
-import { BASE58, CURRENCIES, encodeRequest, formatFiat, newId, shortAddr, type CurrencyCode, type RateInfo } from "@/lib/payment";
+import { BASE58, CURRENCIES, encodeRequest, formatFiat, formatToken, newId, SETTLE_TOKENS, shortAddr, type BillInfo, type CurrencyCode, type SettleCode } from "@/lib/payment";
 
 const STORE = "settle:merchant";
 
@@ -14,7 +14,8 @@ export default function CreatePage() {
   const [cur, setCur] = useState<CurrencyCode>("usd");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
-  const [rate, setRate] = useState<RateInfo | null>(null);
+  const [recvPick, setRecvPick] = useState<SettleCode>("usdc");
+  const [bill, setBill] = useState<(BillInfo & { key: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Remember the merchant's wallet, name and currency on this device.
@@ -25,32 +26,41 @@ export default function CreatePage() {
         if (s.to) setTo(s.to);
         if (s.name) setName(s.name);
         if (s.cur && CURRENCIES.some((c) => c.code === s.cur)) setCur(s.cur);
+        if (s.recv && s.recv in SETTLE_TOKENS) setRecvPick(s.recv);
       } catch {}
     }, 0);
     return () => clearTimeout(id);
   }, []);
 
+  const value = Number(amount.replace(/,/g, ""));
+  // cNGN (digital naira) is offered for naira bills; everything else settles in USDC.
+  const recv: SettleCode = cur === "ngn" ? recvPick : "usdc";
+  const billKey = `${value}|${cur}|${recv}`;
+
+  // Live preview of what the merchant will receive.
   useEffect(() => {
+    if (!(value > 0)) return;
     let live = true;
-    fetch(`/api/rate?cur=${cur}`)
-      .then((r) => r.json())
-      .then((r) => live && !r.error && setRate(r))
-      .catch(() => {});
+    const id = setTimeout(() => {
+      fetch(`/api/bill?amount=${value}&cur=${cur}&recv=${recv}`)
+        .then((r) => r.json())
+        .then((r) => live && !r.error && setBill({ ...r, key: billKey }))
+        .catch(() => {});
+    }, 350);
     return () => {
       live = false;
+      clearTimeout(id);
     };
-  }, [cur]);
-
-  const value = Number(amount.replace(/,/g, ""));
-  const usdc = rate && value > 0 && rate.cur === cur ? value / rate.unitsPerUsdc : null;
+  }, [value, cur, recv, billKey]);
+  const preview = bill && bill.key === billKey && value > 0 ? bill : null;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!BASE58.test(to.trim())) return setError("Enter the Solana wallet address where you want to receive USDC.");
     if (!(value > 0)) return setError("Enter the amount to charge.");
     setError(null);
-    localStorage.setItem(STORE, JSON.stringify({ to: to.trim(), name: name.trim(), cur }));
-    const q = encodeRequest({ to: to.trim(), amount: value, cur, name: name.trim(), note: note.trim(), id: newId(), t: Math.floor(Date.now() / 1000) });
+    localStorage.setItem(STORE, JSON.stringify({ to: to.trim(), name: name.trim(), cur, recv: recvPick }));
+    const q = encodeRequest({ to: to.trim(), amount: value, cur, recv, name: name.trim(), note: note.trim(), id: newId(), t: Math.floor(Date.now() / 1000) });
     router.push(`/r?${q}`);
   };
 
@@ -69,7 +79,7 @@ export default function CreatePage() {
             {[
               ["Create a link", "Enter the amount in your own currency. No sign-up, no fees from us."],
               ["Customer pays with anything", "SOL, BONK, JUP, USDT… we check the live price and make sure it covers your bill."],
-              ["You get USDC", "It lands straight in your wallet. Your screen turns green when it arrives."],
+              ["You get USDC or cNGN", "Digital dollars, or digital naira for naira bills. It lands straight in your wallet, and your screen turns green when it arrives."],
             ].map(([t, d], i) => (
               <li key={t} className="flex gap-4">
                 <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-soft font-semibold text-brand-dark">{i + 1}</span>
@@ -112,8 +122,38 @@ export default function CreatePage() {
                   className="num min-w-0 flex-1 bg-transparent px-3 py-3 text-2xl font-semibold outline-none"
                 />
               </div>
-              <p className="num mt-1.5 h-5 text-sm text-soft">{usdc !== null ? `≈ ${usdc.toFixed(2)} USDC at today's rate` : ""}</p>
+              <p className="num mt-1.5 h-5 text-sm text-soft">
+                {preview ? `You receive ≈ ${formatToken(preview.billSettle, 2)} ${preview.settleSymbol} at today's market price` : ""}
+              </p>
             </div>
+
+            {cur === "ngn" && (
+              <div>
+                <p className="mb-1.5 text-sm font-medium">Receive as</p>
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Receive as">
+                  {(Object.keys(SETTLE_TOKENS) as SettleCode[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      role="radio"
+                      aria-checked={recvPick === k}
+                      onClick={() => setRecvPick(k)}
+                      className={`rounded-2xl border px-4 py-2.5 text-left ${recvPick === k ? "border-brand bg-brand-soft ring-1 ring-brand" : "border-line bg-cream hover:bg-white"}`}
+                    >
+                      <span className="block font-semibold">{SETTLE_TOKENS[k].label}</span>
+                      <span className="block text-xs text-soft">{SETTLE_TOKENS[k].blurb}</span>
+                    </button>
+                  ))}
+                </div>
+                {recvPick === "cngn" && (
+                  <p className="mt-2 text-xs text-soft">
+                    cNGN is a naira stablecoin. On Solana it trades a little below ₦1
+                    {preview?.settlePriceLocal ? ` (now ≈ ₦${preview.settlePriceLocal.toFixed(2)})` : ""}, so you receive enough cNGN to be worth
+                    the full bill at market price. It has less trading than USDC, so it suits smaller bills best.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-sm font-medium" htmlFor="note">
@@ -145,7 +185,7 @@ export default function CreatePage() {
 
             <div>
               <label className="mb-1.5 block text-sm font-medium" htmlFor="to">
-                Receive USDC in this Solana wallet
+                Receive {SETTLE_TOKENS[recv].symbol} in this Solana wallet
               </label>
               {BASE58.test(to) ? (
                 <div className="flex items-center justify-between rounded-2xl border border-line bg-cream px-4 py-3">

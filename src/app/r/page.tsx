@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import QRCode from "qrcode";
 import { Card, Notice, Shell, Spinner } from "@/components/ui";
-import { decodeRequest, encodeRequest, formatFiat, shortAddr, type PaymentRequest, type PaymentStatus } from "@/lib/payment";
+import { decodeRequest, encodeRequest, formatFiat, formatToken, SETTLE_TOKENS, shortAddr, type PaymentRequest, type PaymentStatus } from "@/lib/payment";
 
 export default function RequestPage() {
   return (
@@ -90,7 +90,9 @@ function Request({ req }: { req: PaymentRequest }) {
             <div className="pop mx-auto grid h-20 w-20 place-items-center rounded-full bg-brand text-4xl text-white">✓</div>
             <h1 className="mt-5 text-2xl font-semibold">Paid</h1>
             <p className="num mt-1 text-4xl font-bold tracking-tight">{formatFiat(req.amount, req.cur)}</p>
-            <p className="num mt-2 text-soft">{status.amountUsdc.toFixed(2)} USDC received</p>
+            <p className="num mt-2 text-soft">
+              {formatToken(status.amount, 2)} {status.symbol} received
+            </p>
             <p className="mt-1 text-sm text-soft">{new Date(status.at).toLocaleString()}</p>
             <a
               href={`https://solscan.io/tx/${status.tx}`}
@@ -131,7 +133,7 @@ function Request({ req }: { req: PaymentRequest }) {
 
       <div className="mt-4 space-y-3">
         <Notice tone="info">
-          USDC goes to <span className="font-mono">{shortAddr(req.to)}</span>. Confirmation here can take up to a minute after the customer pays;
+          {SETTLE_TOKENS[req.recv].symbol} goes to <span className="font-mono">{shortAddr(req.to)}</span>. Confirmation here can take up to a minute after the customer pays;
           their screen confirms instantly.
         </Notice>
         <Link href="/" className="block text-center text-sm text-soft underline">

@@ -6,7 +6,7 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Settle: get paid in USDC, let customers pay with any token",
+  title: "Settle: get paid in USDC or cNGN, let customers pay with any token",
   description:
     "Create a payment link priced in your own currency. Your customer pays with whatever token they hold on Solana; you receive USDC.",
 };

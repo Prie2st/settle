@@ -4,6 +4,14 @@
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const NATIVE_SOL = "11111111111111111111111111111111"; // how CoinGecko lists native SOL balances
+export const CNGN_MINT = "3jiqwBQVRC5zRwHyqvnkQurebJ5RNxg3F5fXMwaxgkv8"; // Compliant Naira (cNGN), official Solana mint per CoinGecko
+
+/** What the merchant can choose to receive. */
+export const SETTLE_TOKENS = {
+  usdc: { mint: USDC_MINT, symbol: "USDC", decimals: 6, label: "USDC", blurb: "Digital dollars" },
+  cngn: { mint: CNGN_MINT, symbol: "cNGN", decimals: 6, label: "cNGN", blurb: "Digital naira" },
+} as const;
+export type SettleCode = keyof typeof SETTLE_TOKENS;
 
 export const CURRENCIES = [
   { code: "usd", symbol: "$", name: "US dollar", decimals: 2 },
@@ -30,6 +38,7 @@ export type PaymentRequest = {
   to: string; // merchant's Solana wallet (receives USDC)
   amount: number; // in local currency
   cur: CurrencyCode;
+  recv: SettleCode; // token the merchant receives
   name: string; // merchant display name
   note: string; // what it's for
   id: string; // short random id, so two identical bills are distinguishable
@@ -40,6 +49,7 @@ export const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 export function encodeRequest(r: PaymentRequest): string {
   const p = new URLSearchParams({ to: r.to, amount: String(r.amount), cur: r.cur, name: r.name, note: r.note, id: r.id, t: String(r.t) });
+  if (r.recv !== "usdc") p.set("recv", r.recv); // USDC is the default, keep old links short
   return p.toString();
 }
 
@@ -51,10 +61,13 @@ export function decodeRequest(params: URLSearchParams): PaymentRequest | { error
   if (!BASE58.test(to)) return { error: "This payment link has an invalid wallet address." };
   if (!Number.isFinite(amount) || amount <= 0 || amount > 1e12) return { error: "This payment link has an invalid amount." };
   if (!currency(cur)) return { error: "This payment link uses a currency we don't support." };
+  const recv = (params.get("recv") ?? "usdc").toLowerCase();
+  if (!(recv in SETTLE_TOKENS)) return { error: "This payment link asks for a token we don't support." };
   return {
     to,
     amount,
     cur: cur as CurrencyCode,
+    recv: recv as SettleCode,
     name: (params.get("name") ?? "").slice(0, 60),
     note: (params.get("note") ?? "").slice(0, 120),
     id: (params.get("id") ?? "").slice(0, 16),
@@ -105,8 +118,10 @@ export type Quote = {
   inAmount: number; // in tokens, what the customer pays
   inAmountRaw: string;
   inUsd: number; // market value of what they pay (CoinGecko price)
-  billUsdc: number; // what the bill is in USDC
-  minReceivedUsdc: number; // the least the merchant can receive
+  billUsd: number; // the bill in US dollars
+  settleSymbol: string; // what the merchant receives: USDC or cNGN
+  billSettle: number; // the bill in the settlement token, at market price
+  minReceived: number; // the least the merchant can receive, in the settlement token
   extraPct: number; // how much more than the bill the customer pays, at market prices
   networkCostUsd: number; // rent / fees the customer pays in SOL
   priceImpactPct: number | null;
@@ -120,4 +135,7 @@ export type Quote = {
 
 export type RateInfo = { cur: string; usdcPerUnit: number; unitsPerUsdc: number; updatedAt: number };
 
-export type PaymentStatus = { paid: false } | { paid: true; tx: string; amountUsdc: number; at: string; from: string };
+export type PaymentStatus = { paid: false } | { paid: true; tx: string; amount: number; symbol: string; at: string; from: string };
+
+/** The bill expressed in the settlement token, shown before a quote exists. */
+export type BillInfo = { billUsd: number; settleSymbol: string; billSettle: number; settlePriceLocal: number | null };

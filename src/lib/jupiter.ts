@@ -50,7 +50,13 @@ export async function order(p: { inputMint: string; outputMint: string; amount: 
     const res = await fetch(url, { headers: headers(), cache: "no-store" });
     if (res.status === 429 && attempt < 3) continue;
     const body = (await res.json().catch(() => ({}))) as JupOrder;
-    if (!res.ok) throw new ApiError(res.status, body.errorMessage ?? body.error ?? `Jupiter error ${res.status}`);
+    // Jupiter's routers occasionally fail to answer in time ("Failed to get quotes"); a retry usually works.
+    const transient = res.status >= 500 || /failed to get quotes/i.test(body.errorMessage ?? body.error ?? "");
+    if (transient && attempt < 2) continue;
+    if (!res.ok) {
+      const msg = body.errorMessage ?? body.error ?? `Jupiter error ${res.status}`;
+      throw new ApiError(res.status === 400 || res.status === 404 ? 422 : res.status, /failed to get quotes/i.test(msg) ? "No swap route is available for this token right now. Please try again or pick another token." : msg);
+    }
     return body;
   }
 }

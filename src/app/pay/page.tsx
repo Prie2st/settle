@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Card, ConnectButton, Notice, Shell, Spinner } from "@/components/ui";
-import { decodeRequest, encodeRequest, formatFiat, formatToken, shortAddr, WSOL_MINT, type Holding, type PaymentRequest, type Quote, type RateInfo } from "@/lib/payment";
+import { decodeRequest, encodeRequest, formatFiat, formatToken, SETTLE_TOKENS, shortAddr, USDC_MINT, WSOL_MINT, type BillInfo, type Holding, type PaymentRequest, type Quote } from "@/lib/payment";
 import { signTransaction, type Connected } from "@/lib/wallet";
 
 const MIN_LIQUIDITY_USD = 20_000; // below this a token is too thinly traded to pay with
@@ -31,11 +31,12 @@ function PayView() {
   return <Pay req={req} />;
 }
 
-type Done = { signature: string; paid: string; receivedUsdc: number | null };
+type Done = { signature: string; paid: string; received: number | null };
 
 function Pay({ req }: { req: PaymentRequest }) {
   const query = encodeRequest(req);
-  const [rate, setRate] = useState<RateInfo | null>(null);
+  const [bill, setBill] = useState<BillInfo | null>(null);
+  const settle = SETTLE_TOKENS[req.recv];
   const [wallet, setWallet] = useState<Connected | null>(null);
   const [holdings, setHoldings] = useState<Holding[] | null>(null);
   const [loadingHoldings, setLoadingHoldings] = useState(false);
@@ -48,18 +49,18 @@ function Pay({ req }: { req: PaymentRequest }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
-    fetch(`/api/rate?cur=${req.cur}`)
+    fetch(`/api/bill?amount=${req.amount}&cur=${req.cur}&recv=${req.recv}`)
       .then((r) => r.json())
-      .then((r) => !r.error && setRate(r))
+      .then((r) => !r.error && setBill(r))
       .catch(() => {});
-  }, [req.cur]);
+  }, [req.amount, req.cur, req.recv]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
 
-  const billUsdc = rate ? req.amount / rate.unitsPerUsdc : null;
+  const billUsd = bill?.billUsd ?? null;
 
   const onConnected = async (c: Connected) => {
     setWallet(c);
@@ -121,7 +122,7 @@ function Pay({ req }: { req: PaymentRequest }) {
       setDone({
         signature: r.signature,
         paid: `${formatToken(quote.inAmount)} ${quote.symbol}`,
-        receivedUsdc: r.receivedRaw ? Number(r.receivedRaw) / 1e6 : quote.kind === "transfer" ? quote.billUsdc : null,
+        received: r.receivedRaw ? Number(r.receivedRaw) / 10 ** settle.decimals : quote.kind === "transfer" ? quote.billSettle : null,
       });
     } catch (e) {
       const msg = (e as Error).message || "";
@@ -132,10 +133,11 @@ function Pay({ req }: { req: PaymentRequest }) {
   };
 
   const can = (h: Holding) => {
-    if (!billUsdc) return { ok: false, why: "" };
+    if (!billUsd) return { ok: false, why: "" };
     const spendable = h.valueUsd - (h.native ? SOL_FEE_RESERVE_USD : 0);
-    if (spendable < billUsdc * 1.02) return { ok: false, why: "Not enough" };
-    if (h.mint !== "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" && h.liquidityUsd < MIN_LIQUIDITY_USD) return { ok: false, why: "Too little trading" };
+    const direct = h.mint === settle.mint; // already holds what the shop wants: a plain transfer
+    if (spendable < billUsd * (direct ? 1 : 1.02)) return { ok: false, why: "Not enough" };
+    if (!direct && h.mint !== USDC_MINT && h.liquidityUsd < MIN_LIQUIDITY_USD) return { ok: false, why: "Too little trading" };
     return { ok: true, why: "" };
   };
 
@@ -152,7 +154,7 @@ function Pay({ req }: { req: PaymentRequest }) {
           <p className="mt-1 text-soft">to {req.name || shortAddr(req.to)}</p>
           <dl className="num mx-auto mt-6 max-w-xs space-y-1.5 text-left text-sm">
             <Row k="You paid" v={done.paid} />
-            {done.receivedUsdc !== null && <Row k="They received" v={`${done.receivedUsdc.toFixed(2)} USDC`} />}
+            {done.received !== null && <Row k="They received" v={`${formatToken(done.received, 2)} ${settle.symbol}`} />}
           </dl>
           <a
             href={`https://solscan.io/tx/${done.signature}`}
@@ -173,13 +175,15 @@ function Pay({ req }: { req: PaymentRequest }) {
         <p className="text-sm font-medium text-soft">{req.name ? `Pay ${req.name}` : `Pay ${shortAddr(req.to)}`}</p>
         <p className="num mt-1 text-5xl font-bold tracking-tight">{formatFiat(req.amount, req.cur)}</p>
         {req.note && <p className="mt-2 text-soft">{req.note}</p>}
-        <p className="num mt-3 text-sm text-soft">{billUsdc ? `= ${billUsdc.toFixed(2)} USDC at today's rate` : " "}</p>
+        <p className="num mt-3 text-sm text-soft">{bill ? `= ${formatToken(bill.billSettle, 2)} ${bill.settleSymbol} at today's market price` : " "}</p>
       </Card>
 
       <div className="mt-4 space-y-4">
         {!wallet ? (
           <Card>
-            <p className="mb-4 text-center text-soft">Pay with any token in your Solana wallet. The shop receives USDC.</p>
+            <p className="mb-4 text-center text-soft">
+              Pay with any token in your Solana wallet. The shop receives {settle.symbol === "USDC" ? "USDC" : `${settle.symbol} (digital naira)`}.
+            </p>
             <ConnectButton onConnected={onConnected} label="Connect wallet to pay" />
           </Card>
         ) : (
@@ -243,8 +247,8 @@ function Pay({ req }: { req: PaymentRequest }) {
               {formatToken(quote.inAmount)} {quote.symbol}
             </p>
             <dl className="num mt-5 space-y-2 text-sm">
-              <Row k="Bill" v={`${formatFiat(req.amount, req.cur)} = ${quote.billUsdc.toFixed(2)} USDC`} />
-              <Row k="Shop receives at least" v={`${quote.minReceivedUsdc.toFixed(2)} USDC`} />
+              <Row k="Bill" v={`${formatFiat(req.amount, req.cur)} = ${formatToken(quote.billSettle, 2)} ${quote.settleSymbol}`} />
+              <Row k="Shop receives at least" v={`${formatToken(quote.minReceived, 2)} ${quote.settleSymbol}`} />
               {quote.kind === "swap" && (
                 <Row
                   k="Market value of what you pay"
